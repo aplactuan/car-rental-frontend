@@ -4200,6 +4200,76 @@
 					}
 				}
 			]
+		},
+		{
+			"name": "Backups",
+			"description": "Owner and admin only. Daily gzipped MySQL dumps stored in S3. Restore replaces the live database and copies missing media back from the 30-day retention prefix.",
+			"item": [
+				{
+					"name": "List Backups",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": "{{base_url}}/api/v1/backups",
+						"description": "**Bearer required. Owner or admin.** Returns newest dumps first. Each item has `filename`, `size`, and `created_at`."
+					}
+				},
+				{
+					"name": "Create Backup",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": "{{base_url}}/api/v1/backups",
+						"description": "**Bearer required. Owner or admin.** Writes a database dump only to `AWS_BACKUP_BUCKET`. It does not copy uploaded files or prune retained media. The daily `backup:database` command uses the same bucket and also prunes old dumps and retained files."
+					}
+				},
+				{
+					"name": "Download Backup",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/gzip"
+							}
+						],
+						"url": "{{base_url}}/api/v1/backups/car-rental-2026-12-03-020000.sql.gz",
+						"description": "**Bearer required. Owner or admin.** Streams the gzipped dump. The filename must match `car-rental-YYYY-MM-DD-HHMMSS.sql.gz`."
+					}
+				},
+				{
+					"name": "Restore Backup",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"confirm\": \"RESTORE\"\n}"
+						},
+						"url": "{{base_url}}/api/v1/backups/car-rental-2026-12-03-020000.sql.gz/restore",
+						"description": "**Bearer required. Owner or admin.** Replaces the live MySQL database with this dump, then copies missing S3 objects back from `media-retention`. `confirm` must be the string `RESTORE`."
+					}
+				}
+			]
 		}
 	]
 }
