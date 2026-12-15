@@ -2,6 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import PaginationBar from "../components/PaginationBar";
+import { extractListMeta } from "../lib/listMeta";
+
+const CUSTOMERS_PER_PAGE = 15;
 
 const inputClass =
   "mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none transition focus:border-red-600 focus:ring-2 focus:ring-red-100";
@@ -256,7 +260,17 @@ export default function CustomerDashboardPage() {
   const [customers, setCustomers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
+  const [pagination, setPagination] = useState({
+    currentPage: 1,
+    lastPage: 1,
+    total: 0,
+  });
+  const [searchInput, setSearchInput] = useState("");
+  const [activeSearch, setActiveSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [reloadKey, setReloadKey] = useState(0);
 
+  const isSearching = activeSearch !== "";
   function resetForm() {
     setName("");
     setContactPerson("");
@@ -286,36 +300,66 @@ export default function CustomerDashboardPage() {
     resetForm();
   }
 
-  async function fetchCustomers() {
-    setIsLoading(true);
-    setError("");
-
-    try {
-      const res = await fetch("/api/v1/customers", {
-        method: "GET",
-        credentials: "include",
-      });
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        setError(data?.error || data?.message || "Failed to load customers.");
-        setCustomers([]);
-        return;
+  // Debounce the search box so we don't hit the API on every keystroke.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const next = searchInput.trim();
+      if (next !== activeSearch) {
+        setActiveSearch(next);
+        setPage(1);
       }
-
-      setCustomers(normalizeCustomers(data));
-    } catch {
-      setError("Network error. Please try again.");
-      setCustomers([]);
-    } finally {
-      setIsLoading(false);
-    }
-  }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchInput, activeSearch]);
 
   useEffect(() => {
-    fetchCustomers();
-  }, []);
+    const controller = new AbortController();
 
+    async function loadCustomers() {
+      setIsLoading(true);
+      setError("");
+
+      try {
+        const params = new URLSearchParams({
+          per_page: String(CUSTOMERS_PER_PAGE),
+          page: String(page),
+        });
+        if (activeSearch) params.set("filter", activeSearch);
+
+        const res = await fetch(`/api/v1/customers?${params.toString()}`, {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+          setError(data?.error || data?.message || "Failed to load customers.");
+          setCustomers([]);
+          setPagination({ currentPage: 1, lastPage: 1, total: 0 });
+          return;
+        }
+
+        setCustomers(normalizeCustomers(data));
+        setPagination(extractListMeta(data));
+      } catch (err) {
+        if (err?.name === "AbortError") return;
+        setError("Network error. Please try again.");
+        setCustomers([]);
+        setPagination({ currentPage: 1, lastPage: 1, total: 0 });
+      } finally {
+        if (!controller.signal.aborted) setIsLoading(false);
+      }
+    }
+
+    loadCustomers();
+    return () => controller.abort();
+  }, [page, activeSearch, reloadKey]);
+
+  function fetchCustomers() {
+    setReloadKey((key) => key + 1);
+  }
   async function handleSubmit(e) {
     e.preventDefault();
     setSubmitError("");
@@ -382,7 +426,9 @@ export default function CustomerDashboardPage() {
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <span className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-600">
-              {isLoading ? "Loading…" : `${customers.length} total`}
+              {isLoading && customers.length === 0
+                ? "Loading…"
+                : `${pagination.total.toLocaleString()} ${isSearching ? "matching" : "total"}`}
             </span>
           </div>
         </div>
@@ -502,18 +548,38 @@ export default function CustomerDashboardPage() {
         <div className="border-b border-zinc-100 bg-gradient-to-r from-zinc-50 to-white px-4 py-4 sm:px-8">
           <h2 className="text-sm font-semibold text-zinc-900">All Customers</h2>
           <p className="mt-0.5 text-xs text-zinc-500">
-            {isLoading
+            {isLoading && customers.length === 0
               ? "Loading customer records…"
               : error
                 ? "Could not load customers"
-                : customers.length === 0
-                  ? "No Customers Yet"
-                  : `${customers.length} customer${customers.length === 1 ? "" : "s"} in your directory`}
+                : pagination.total === 0
+                  ? isSearching
+                    ? "No customers match your search"
+                    : "No Customers Yet"
+                  : isSearching
+                    ? `${pagination.total.toLocaleString()} customer${pagination.total === 1 ? "" : "s"} match your search`
+                    : `${pagination.total.toLocaleString()} customer${pagination.total === 1 ? "" : "s"} in your directory`}
           </p>
+          {!error && (isSearching || searchInput || pagination.total > 0) ? (
+            <div className="mt-3">
+              <label htmlFor="customer-search" className="sr-only">
+                Search customers
+              </label>
+              <input
+                id="customer-search"
+                type="search"
+                autoComplete="off"
+                placeholder="Search customers"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                className="min-h-11 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm outline-none transition placeholder:text-zinc-400 hover:border-zinc-300 focus:border-red-300 focus:ring-2 focus:ring-red-100"
+              />
+            </div>
+          ) : null}
         </div>
 
         <div className="p-4 sm:p-8">
-          {isLoading ? (
+          {isLoading && customers.length === 0 && !error ? (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {[0, 1, 2].map((key) => (
                 <div
@@ -525,6 +591,10 @@ export default function CustomerDashboardPage() {
           ) : error ? (
             <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
               {error}
+            </div>
+          ) : customers.length === 0 && isSearching ? (
+            <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 px-4 py-10 text-center text-sm text-zinc-500">
+              No customers match &ldquo;{activeSearch}&rdquo;.
             </div>
           ) : customers.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 px-4 py-10 text-center sm:px-6 sm:py-14">
@@ -568,15 +638,29 @@ export default function CustomerDashboardPage() {
               </button>
             </div>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {customers.map((customer) => (
-                <CustomerCard
-                  key={customer.id ?? customer.name}
-                  customer={customer}
-                  onEdit={openEditForm}
+            <>
+              <div
+                className={`grid gap-4 sm:grid-cols-2 xl:grid-cols-3 ${isLoading ? "opacity-60" : ""}`}
+              >
+                {customers.map((customer) => (
+                  <CustomerCard
+                    key={customer.id ?? customer.name}
+                    customer={customer}
+                    onEdit={openEditForm}
+                  />
+                ))}
+              </div>
+              <div className="mt-4">
+                <PaginationBar
+                  page={pagination.currentPage}
+                  lastPage={pagination.lastPage}
+                  total={pagination.total}
+                  rowsOnPage={customers.length}
+                  perPage={CUSTOMERS_PER_PAGE}
+                  onPageChange={setPage}
                 />
-              ))}
-            </div>
+              </div>
+            </>
           )}
         </div>
       </section>
